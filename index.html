@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vektorizér</title>
+<meta name="description" content="Převod rastrových obrázků na vektorové SVG. Běží celé v prohlížeči, nic se nikam neposílá.">
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M4 26 L16 6 L28 26 Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="4" cy="26" r="3.2" fill="currentColor"/>
+      <circle cx="16" cy="6" r="3.2" fill="currentColor"/>
+      <circle cx="28" cy="26" r="3.2" fill="currentColor"/>
+    </svg>
+    <div>
+      <h1>Vektorizér</h1>
+      <p>Rastr na vektor — celý výpočet běží ve tvém prohlížeči</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button id="btn-new" class="btn ghost" hidden>Nový obrázek</button>
+  </div>
+</header>
+
+<main id="app">
+
+  <!-- ---------- Uvodni obrazovka ---------- -->
+  <section id="intro" class="intro">
+    <div id="dropzone" class="dropzone">
+      <svg viewBox="0 0 48 48" class="dz-icon" aria-hidden="true">
+        <path d="M24 32V10m0 0-8 8m8-8 8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M8 30v4a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4v-4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <h2>Přetáhni sem obrázek</h2>
+      <p>PNG, JPEG, WebP, GIF nebo BMP — klidně i ze schránky přes <kbd>Ctrl</kbd>+<kbd>V</kbd></p>
+      <div class="dz-actions">
+        <button id="btn-pick" class="btn primary">Vybrat soubor</button>
+        <input id="file" type="file" accept="image/*" hidden>
+      </div>
+      <p class="dz-note">Obrázek zůstává v počítači. Neodesílá se na žádný server.</p>
+    </div>
+
+    <div class="samples">
+      <span class="samples-label">Nebo zkus ukázku:</span>
+      <div id="sample-list" class="sample-list"></div>
+    </div>
+  </section>
+
+  <!-- ---------- Pracovni plocha ---------- -->
+  <section id="workspace" class="workspace" hidden>
+
+    <div class="viewer-wrap">
+      <div class="viewer-bar">
+        <div class="segmented" role="tablist" aria-label="Zobrazení">
+          <button class="seg" data-view="original" role="tab">Originál</button>
+          <button class="seg is-active" data-view="vector" role="tab" aria-selected="true">Vektor</button>
+          <button class="seg" data-view="split" role="tab">Porovnání</button>
+        </div>
+
+        <div class="viewer-tools">
+          <button class="icon-btn" id="zoom-out" title="Oddálit">−</button>
+          <button class="zoom-value" id="zoom-value" title="Zvětšení na 100 %">100 %</button>
+          <button class="icon-btn" id="zoom-in" title="Přiblížit">+</button>
+          <button class="btn ghost small" id="zoom-fit">Vepsat</button>
+          <label class="checkbox tiny" title="Šachovnice pod průhlednými místy">
+            <input type="checkbox" id="opt-checker" checked>
+            <span>Šachovnice</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="viewer" class="viewer" tabindex="0">
+        <div id="stage" class="stage">
+          <canvas id="raster" class="layer raster"></canvas>
+          <div id="vector" class="layer vector"></div>
+        </div>
+        <div id="split-handle" class="split-handle" hidden>
+          <div class="split-line"></div>
+          <div class="split-grip" aria-hidden="true">⇄</div>
+        </div>
+        <div id="progress" class="progress" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <span id="progress-label">Počítám…</span>
+          <div class="bar"><div id="progress-bar"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="panel-scroll">
+
+        <div class="field">
+          <label class="field-label" for="preset">Předvolba</label>
+          <select id="preset" class="select">
+            <option value="photo">Fotografie</option>
+            <option value="artwork" selected>Ilustrace / kresba</option>
+            <option value="logo">Logo / clipart</option>
+            <option value="sketch">Skica — dvě barvy</option>
+            <option value="document">Text / sken s poznámkami</option>
+            <option value="custom">Vlastní</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Barvy</span>
+          <div class="segmented wide">
+            <button class="seg is-active" data-mode="color">Barevně</button>
+            <button class="seg" data-mode="gray">Šedá</button>
+            <button class="seg" data-mode="mono">2 barvy</button>
+          </div>
+        </div>
+
+        <div class="field" id="field-colors">
+          <label class="field-label" for="opt-colors">
+            Počet barev <output id="out-colors">16</output>
+          </label>
+          <input type="range" id="opt-colors" min="2" max="64" step="1" value="16">
+          <p class="hint">Kolik odstínů smí výsledek použít. Ploché grafiky si vezmou přesné barvy originálu.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="opt-detail">
+            Detail <output id="out-detail">45</output>
+          </label>
+          <input type="range" id="opt-detail" min="0" max="100" step="1" value="45">
+          <p class="hint">Jak věrně obrysy kopírují pixely. Vyšší hodnota = víc bodů a větší soubor.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="opt-smooth">
+            Vyhlazení <output id="out-smooth">75</output>
+          </label>
+          <input type="range" id="opt-smooth" min="0" max="100" step="1" value="75">
+          <p class="hint">Na nule vzniknou lomené polygony, na stovce plynulé Bézierovy křivky. Pravé úhly zůstanou ostré vždy.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="opt-despeckle">
+            Čištění plošek <output id="out-despeckle">8</output> px
+          </label>
+          <input type="range" id="opt-despeckle" min="1" max="200" step="1" value="8">
+          <p class="hint">Plochy menší než zadaný počet pixelů se vstřebají do okolí.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="opt-denoise">
+            Potlačení šumu <output id="out-denoise">1</output>
+          </label>
+          <input type="range" id="opt-denoise" min="0" max="3" step="1" value="1">
+          <p class="hint">Medián 3×3 před hledáním barev. Odstraní šumové tečky a JPEG artefakty, tenké čáry zachová.</p>
+        </div>
+
+        <div class="field switches">
+          <label class="checkbox">
+            <input type="checkbox" id="opt-alpha" checked>
+            <span>Zachovat průhlednost</span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" id="opt-seam" checked>
+            <span>Překrývat hrany (0,5 px)</span>
+          </label>
+          <label class="checkbox" title="Z antialiasingu originálu odvodí, kde hrana leží uvnitř pixelu">
+            <input type="checkbox" id="opt-subpixel" checked>
+            <span>Subpixelové hrany</span>
+          </label>
+        </div>
+
+        <div class="palette-box">
+          <span class="field-label">Paleta</span>
+          <div id="palette" class="palette"></div>
+        </div>
+
+        <dl class="stats" id="stats">
+          <div><dt>Rozměr</dt><dd id="st-size">—</dd></div>
+          <div><dt>Barvy</dt><dd id="st-colors">—</dd></div>
+          <div><dt>Plochy</dt><dd id="st-regions">—</dd></div>
+          <div><dt>Cesty</dt><dd id="st-paths">—</dd></div>
+          <div><dt>Velikost SVG</dt><dd id="st-bytes">—</dd></div>
+          <div><dt>Výpočet</dt><dd id="st-ms">—</dd></div>
+        </dl>
+      </div>
+
+      <div class="panel-foot">
+        <button id="btn-svg" class="btn primary block">Stáhnout SVG</button>
+        <div class="row">
+          <button id="btn-copy" class="btn ghost">Kopírovat kód</button>
+          <button id="btn-png" class="btn ghost">PNG 2×</button>
+        </div>
+      </div>
+    </aside>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
