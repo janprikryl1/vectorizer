@@ -1,137 +1,151 @@
 # Vektorizér
 
-Převod rastrových obrázků (PNG, JPEG, WebP, GIF, BMP) na vektorové SVG.
-Funkčně stejná věc jako Vector Magic — vlastní implementace, bez závislostí,
-celý výpočet běží v prohlížeči a obrázek se nikam neodesílá.
+Converts raster images (PNG, JPEG, WebP, GIF, BMP) to vector SVG.
+It does the same job as Vector Magic, but is an independent implementation with
+no dependencies. All computation runs in the browser and the image is never
+uploaded anywhere.
 
-## Spuštění
+The user interface is in Czech.
+
+## Running
 
 ```bash
 npm start
 ```
 
-Pak otevři <http://localhost:5177>. Nic se neinstaluje, `server.mjs` je prostý
-statický server ze standardní knihovny Node.
+Then open <http://localhost:5177>. There is nothing to install; `server.mjs` is a
+plain static server built on the Node standard library.
 
-## Testy
+## Tests
 
 ```bash
 npm test
 ```
 
-Tři sady, všechny bez závislostí:
+Four suites, all dependency-free:
 
-| soubor | co ověřuje |
+| file | what it verifies |
 | --- | --- |
-| `test/trace.test.mjs` | geometrii trasovače — plocha uzavřená obrysy musí přesně odpovídat počtu pixelů regionu, obrysy musí být uzavřené smyčky po mřížce |
-| `test/path.test.mjs` | vygenerovaná data cest — každá podcesta se uzavírá ve svém počátku a navazující řetězce na sebe přesně navazují |
-| `test/subpixel.test.mjs` | přesnost subpixelového umístění hran — měří odchylku obrysu od kružnice, ze které byl obrázek vykreslen |
-| `test/pipeline.test.mjs` | celou pipeline na syntetických obrázcích — paleta, průhlednost, čištění plošek, rychlost |
+| `test/trace.test.mjs` | tracer geometry: the area enclosed by the outlines must exactly match the region's pixel count, and outlines must be closed loops along the grid |
+| `test/path.test.mjs` | generated path data: every subpath closes at its own start point, and consecutive chains join exactly |
+| `test/subpixel.test.mjs` | accuracy of subpixel edge placement: measures how far the outline deviates from the circle the image was rendered from |
+| `test/pipeline.test.mjs` | the whole pipeline on synthetic images: palette, transparency, despeckling, speed |
 
-## Jak to funguje
+## How it works
 
-Pipeline (`src/lib/pipeline.js`) má sedm kroků:
+The pipeline (`src/lib/pipeline.js`) has seven steps:
 
-1. **Potlačení šumu** (`segment.js`) — vícestupňový medián 3×3, který na rozdíl
-   od rozostření nerozmaže hrany a na rozdíl od prostého mediánu nesmaže tenké
-   čáry (text, kresbu). Odstraňuje osamělé šumové pixely a JPEG artefakty.
+1. **Denoising** (`segment.js`): a multistage 3×3 median which, unlike a blur,
+   does not smear edges and, unlike a plain median, does not erase thin lines
+   (text, line art). It removes isolated noise pixels and JPEG artifacts.
 
-2. **Paleta** (`quantize.js`) — k-means++ v prostoru CIELAB, takže vzdálenost
-   barev odpovídá tomu, co vidí oko. Barvy se hledají **jen v plochých
-   místech** obrázku: pixely antialiasovaných hran jsou přechod mezi dvěma
-   barvami a kdyby se započítaly, dostaly by vlastní místo v paletě a kolem
-   každé hrany by vznikl roztřepený proužek. Co takhle vybraná paleta mine
-   (třeba barva čáry široké jeden pixel, která žádný plochý vnitřek nemá),
-   doplní opravný průchod: hledá pixely, které nejsou blízko žádné barvě
-   palety **ani** úsečce mezi dvěma z nich — to druhé je přesně definice
-   antialiasovaného přechodu. Plochá grafika s nejvýše *N* barvami se převezme
-   přesně, bez aproximace.
+2. **Palette** (`quantize.js`): k-means++ in the CIELAB color space, so color
+   distance matches what the eye sees. Colors are sought **only in flat areas**
+   of the image: pixels on antialiased edges are a transition between two colors,
+   and if they were counted, they would get their own palette entries and every
+   edge would gain a ragged fringe. Whatever a palette chosen this way misses
+   (such as the color of a one-pixel-wide line, which has no flat interior) is
+   added by a repair pass: it looks for pixels that are close neither to any
+   palette color **nor** to the line segment between two of them, the latter
+   being exactly the definition of an antialiased transition. Flat graphics with
+   at most *N* colors are taken over exactly, without approximation.
 
-3. **Segmentace** (`segment.js`) — každý pixel dostane nejbližší barvu palety.
-   U malé palety (do 16 barev) se vyhlazené okrajové pixely, které leží na
-   přechodu mezi dvěma barvami, přiřadí jedné z nich, ne třetí barvě, která je
-   náhodou blíž (jinak má černý text světle modrý lem a tenké tahy se trhají).
-   Pak 4-souvislé komponenty a vyčištění: plochy menší než zadaná mez se
-   vstřebají do souseda, se kterým sdílejí nejdelší hranici.
+3. **Segmentation** (`segment.js`): each pixel gets the nearest palette color.
+   With a small palette (up to 16 colors), smoothed edge pixels that lie on the
+   transition between two colors are assigned to one of those two, not to a third
+   color that happens to be closer (otherwise black text gets a light blue fringe
+   and thin strokes break up). Then come 4-connected components and cleanup:
+   regions smaller than the given threshold are absorbed into the neighbor with
+   which they share the longest border.
 
-4. **Trasování obrysů** (`trace.js`) — tohle je jádro. Obrysy se nevedou po
-   pixelech, ale po *prasklinách*, tedy po mřížce mezi pixely. Praskliny se
-   seskupí do **řetězců** vedoucích od jedné křižovatky (vrchol, kde se stýkají
-   tři a více ploch) ke druhé. Obrys plochy je pak seznam řetězců.
+4. **Outline tracing** (`trace.js`): this is the core. Outlines do not follow
+   pixels but *cracks*, that is, the grid between pixels. Cracks are grouped into
+   **chains** leading from one junction (a vertex where three or more regions
+   meet) to another. A region's outline is then a list of chains.
 
-   Smysl téhle konstrukce: řetězec se zjednoduší a vyhladí **jen jednou** a obě
-   plochy po jeho stranách se odkazují na tentýž výsledek. Sousední tvary tak
-   mají doslova stejnou geometrii hranice — žádné bílé spáry, žádné překryvy.
-   Běžné vektorizéry trasují každou plochu zvlášť a spáry pak musí zakrývat.
+   The point of this design: a chain is simplified and smoothed **only once**, and
+   the regions on both sides of it refer to the same result. Adjacent shapes
+   therefore have literally the same border geometry, with no white gaps and no
+   overlaps. Common vectorizers trace each region separately and then have to
+   cover up the gaps.
 
-5. **Subpixelové hrany** (`subpixel.js`) — trasování po mřížce umí hranu položit
-   jen na celé pixely, takže obrys nese zhruba třetinu pixelu schodišťové
-   chyby, kterou už žádné vyhlazení neodstraní. Antialiasovaný originál ale
-   ještě ví, kde hrana uvnitř pixelu leží: pixel ze 30 % pokrytý popředím je
-   ve 30 % barevného přechodu mezi oběma plochami. Z hodnot ve čtyřech pixelech
-   kolem vrcholu se spočítá hodnota toho přechodového pole a jeho gradient a
-   vrchol se posune na izolinii poloviční hodnoty. Posun závisí jen na vrcholu
-   samotném — nikdy na tom, která plocha nebo který řetězec se ptá — takže
-   sdílené hranice i křižovatky zůstanou svařené.
+5. **Subpixel edges** (`subpixel.js`): grid tracing can only place an edge on
+   whole pixels, so the outline carries roughly a third of a pixel of staircase
+   error that no later smoothing can remove. The antialiased original, however,
+   still knows where the edge lies within the pixel: a pixel 30% covered by the
+   foreground is 30% of the way along the color transition between the two
+   regions. The values of the four pixels around a vertex give the value of that
+   transition field and its gradient, and the vertex is moved onto the half-value
+   isoline. The shift depends only on the vertex itself, never on which region or
+   chain is asking, so shared borders and junctions stay welded together.
 
-   U měřeného případu klesne průměrná odchylka obrysu od předlohy z 0,38 px na
-   0,09 px. Tam, kde žádný přechodový pixel není (pixel art, už posterizovaná
-   grafika), se hrany nehýbou vůbec — není co číst.
+   In the measured case, the average deviation of the outline from the original
+   drops from 0.38 px to 0.09 px. Where there is no transition pixel (pixel art,
+   already posterized graphics), edges do not move at all, as there is nothing to
+   read.
 
-6. **Zjednodušení a křivky** (`fit.js`) — Ramer-Douglas-Peucker a po něm převod
-   na kubické Bézierovy křivky s tečnami z centrálních diferencí. Rohy se
-   poznají podle úhlu zatáčky, ale jen když jsou obě ramena dost dlouhá:
-   zbytky pixelového schodiště zatáčejí taky o 90° a kdyby se braly jako rohy,
-   z kružnice by byla pila. Pravé úhly skutečných tvarů zůstanou ostré při
-   jakémkoli nastavení vyhlazení.
+6. **Simplification and curves** (`fit.js`): Ramer-Douglas-Peucker, followed by
+   conversion to cubic Bézier curves with tangents from central differences.
+   Corners are recognized by turning angle, but only when both arms are long
+   enough: remnants of the pixel staircase also turn by 90°, and if they were
+   treated as corners, a circle would become a saw blade. Right angles of real
+   shapes stay sharp at any smoothing setting.
 
-7. **SVG** (`svg.js`) — plochy stejné barvy se spojí do jediné cesty s
-   `fill-rule="evenodd"`, což správně řeší i tvary vnořené v dírách a výrazně
-   sráží velikost souboru. Největší barva se vykreslí jako obdélník na pozadí a
-   její cesty se vynechají úplně.
+7. **SVG** (`svg.js`): regions of the same color are merged into a single path
+   with `fill-rule="evenodd"`, which also correctly handles shapes nested in holes
+   and greatly reduces file size. The largest color is drawn as a background
+   rectangle and its paths are omitted entirely.
 
-Těžký výpočet běží ve Web Workeru (`src/worker.js`), takže UI zůstává svižné;
-při každé změně nastavení se běžící výpočet zruší a spustí nový.
+The heavy computation runs in a Web Worker (`src/worker.js`), so the UI stays
+responsive; whenever a setting changes, the running computation is cancelled and
+a new one is started.
 
-## Ovládání
+## Controls
 
-| co | jak |
+| what | how |
 | --- | --- |
-| načtení | přetažení, tlačítko, nebo <kbd>Ctrl</kbd>+<kbd>V</kbd> ze schránky |
-| zobrazení | <kbd>1</kbd> originál, <kbd>2</kbd> vektor, <kbd>3</kbd> porovnání s posuvným dělítkem |
-| zoom | kolečko myši, <kbd>+</kbd> / <kbd>−</kbd>, <kbd>0</kbd> vepsat do okna |
-| posun | tažení myší |
-| export | SVG, kopie kódu do schránky, nebo PNG ve dvojnásobném rozlišení |
+| load | drag and drop, the button, or <kbd>Ctrl</kbd>+<kbd>V</kbd> from the clipboard |
+| view | <kbd>1</kbd> original, <kbd>2</kbd> vector, <kbd>3</kbd> comparison with a draggable divider |
+| zoom | mouse wheel, <kbd>+</kbd> / <kbd>−</kbd>, <kbd>0</kbd> to fit the window |
+| pan | drag with the mouse |
+| export | SVG, copy the code to the clipboard, or PNG at double resolution |
 
-Obrázky delší než 2400 px se pro výpočet zmenší, ale SVG se uloží v původní
-velikosti (vektor se škáluje bez ztráty).
+Images with a side longer than 2400 px are downscaled for the computation, but the
+SVG is saved at the original size (vectors scale without loss).
 
-## Nastavení
+## Settings
 
-- **Počet barev** — strop palety. Plochá grafika si vezme přesné barvy originálu.
-- **Detail** — tolerance zjednodušení obrysu, od 0,1 px po 3 px.
-- **Vyhlazení** — na nule lomené polygony, na stovce plynulé křivky.
-- **Čištění plošek** — pod kolik pixelů se plocha vstřebá do okolí.
-- **Potlačení šumu** — počet průchodů mediánu.
-- **Zachovat průhlednost** — průhledná místa zůstanou bez výplně.
-- **Subpixelové hrany** — odvodí z antialiasingu originálu, kde hrana uvnitř
-  pixelu leží. Vypni, chceš-li obrysy přesně po pixelové mřížce.
-- **Překrývat hrany** — půlpixelový obrys ve stejné barvě jako výplň. Geometrie
-  sousedů sedí přesně, ale prohlížeče vyhlazují každou cestu zvlášť, takže na
-  dotyku může prosvítat vlásková čára; tohle ji zakryje.
+The Czech label shown in the UI is given in parentheses.
 
-## Struktura
+- **Number of colors** (*Počet barev*): palette limit. Flat graphics keep the
+  exact colors of the original.
+- **Detail** (*Detail*): outline simplification tolerance, from 0.1 px to 3 px.
+- **Smoothing** (*Vyhlazení*): angular polygons at zero, smooth curves at one
+  hundred.
+- **Despeckling** (*Čištění plošek*): the pixel count below which a region is
+  absorbed into its surroundings.
+- **Denoising** (*Potlačení šumu*): number of median passes.
+- **Keep transparency** (*Zachovat průhlednost*): transparent areas stay unfilled.
+- **Subpixel edges** (*Subpixelové hrany*): uses the original's antialiasing to
+  work out where the edge lies within a pixel. Turn it off if you want outlines
+  exactly on the pixel grid.
+- **Overlap edges** (*Překrývat hrany*): a half-pixel stroke in the same color as
+  the fill. The geometry of neighboring shapes matches exactly, but browsers
+  antialias each path separately, so a hairline can show through where they meet;
+  this covers it.
+
+## Structure
 
 ```
 index.html          UI
-assets/styles.css   vzhled (světlý i tmavý motiv podle systému)
-server.mjs          statický server pro vývoj
-src/main.js         vstupní bod UI, propojí moduly z src/ui/
-src/ui/             UI po funkcích: input, options, runner, results, viewer,
-                    export; sdílené dom.js a state.js
-src/worker.js       běh pipeline mimo hlavní vlákno
-src/samples.js      ukázkové obrázky
+assets/styles.css   styling (light and dark theme, following the system)
+server.mjs          static server for development
+src/main.js         UI entry point, wires together the modules from src/ui/
+src/ui/             UI by feature: input, options, runner, results, viewer,
+                    export; shared dom.js and state.js
+src/worker.js       runs the pipeline off the main thread
+src/samples.js      sample images
 src/lib/            pipeline: color, quantize, segment, trace, subpixel, fit, svg;
-                    labels.js se speciálními hodnotami štítků
-test/               testy (node, bez závislostí)
+                    labels.js with the special label values
+test/               tests (node, no dependencies)
 ```
