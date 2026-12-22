@@ -1,0 +1,28 @@
+# Závislosti
+node_modules/
+
+# Výstupy a cache
+dist/
+coverage/
+*.tgz
+
+# Logy
+*.log
+
+# Proměnné prostředí
+.env
+.env.*
+!.env.example
+
+# Lokální nastavení Claude Code (launch.json zůstává verzovaný)
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editory
+.idea/
+.vscode/
+
+# Systémové soubory
+.DS_Store
+Thumbs.db
+Desktop.ini
